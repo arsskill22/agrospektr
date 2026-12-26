@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>АгроСпектр — ГИС-пайплайн и классификация полей</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">А</div>
+      <div>
+        <h1>АгроСпектр</h1>
+        <p>KMeans · иерархический ансамбль · max-модель · Sentinel-1/2 · ГИС-пайплайн Саратовской области</p>
+      </div>
+    </div>
+    <div class="topstats">
+      <div class="kpi"><span>Ключевой год (база полей)</span><b id="kpiBase">2018</b></div>
+      <div class="kpi"><span>Год кластеризации</span><b id="kpiYear">2018</b></div>
+      <div class="kpi"><span>Готово районов</span><b id="kpiDone">0 / 40</b></div>
+      <div class="kpi"><span>Полей в кластерах</span><b id="kpiFields">0</b></div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card controls">
+        <div class="row space">
+          <span class="label">Год кластеризации</span>
+          <span class="pill" id="yearStatus">ключевой</span>
+        </div>
+        <div class="year-chips" id="yearChips"></div>
+        <div class="hint" style="margin-top:8px">
+          Контуры полей ЕФИС берутся из ключевого года <b id="hintBase">2018</b> — поэтому в кластеризацию попадают все поля.
+          Для другого года меняются только спектральные признаки Sentinel-2 (май–сентябрь: B02–B12, NDVI, NDWI).
+        </div>
+
+        <div class="algo-row">
+          <span class="label">Алгоритм</span>
+          <select id="algorithmSelect" class="mode-select">
+            <option value="kmeans">KMeans (классический)</option>
+            <option value="robust">Иерархический ансамбль (предложенный)</option>
+            <option value="max">Максимальная модель (внешние данные)</option>
+          </select>
+        </div>
+        <div class="hint" id="algorithmHint" style="margin-top:4px"></div>
+
+        <div class="map-mode-block">
+          <div class="row space">
+            <span class="label">Слой на карте</span>
+            <select id="mapModeSelect" class="mode-select">
+              <option value="cluster">Кластеры KMeans (сезон)</option>
+              <option value="state">Состояние на месяц</option>
+            </select>
+          </div>
+          <div class="state-month-block" id="stateMonthRow">
+            <div class="row space">
+              <span class="label">Месяц (состояние полей)</span>
+              <span class="pill" id="stateMonthLabel">Август</span>
+            </div>
+            <input type="range" id="stateMonthSlider" min="5" max="9" step="1" value="8">
+            <div class="slider-ticks" id="stateMonthTicks"></div>
+            <div class="row" style="margin-top:6px;gap:6px;align-items:flex-start">
+              <button id="statePlayBtn" type="button" class="ghost small-btn">▶ Динамика</button>
+              <span class="hint" id="stateModeHint" style="margin:0">
+                Двигайте ползунок: классы полей меняются по месяцам, после уборки — «Убранные».
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="run-row">
+          <label>Процессов
+            <input id="jobsInput" type="number" min="1" max="4" value="2">
+          </label>
+          <label class="check"><input id="overwriteChk" type="checkbox"> Пересчитать</label>
+        </div>
+        <div class="btn-row">
+          <button id="runBtn" class="primary">▶ Запустить KMeans</button>
+          <button id="stopBtn" class="ghost" disabled>■ Остановить</button>
+        </div>
+        <div id="runMsg" class="run-msg"></div>
+
+        <div class="progress-block">
+          <div class="row space">
+            <span class="label">Общий прогресс</span>
+            <span id="overallPct" class="pct">0%</span>
+          </div>
+          <div class="track big"><div id="overallFill" class="fill"></div></div>
+          <div id="overallText" class="hint">Ожидание запуска</div>
+        </div>
+
+        <div class="proc-section">
+          <div class="row space">
+            <span class="label" style="margin-top:12px">Активные процессы</span>
+            <span id="activeCount" class="proc-count">0</span>
+          </div>
+          <div id="workersActive" class="workers"><div class="empty">Активных процессов нет</div></div>
+        </div><br>
+        <div class="proc-section">
+          <div class="row space">
+            <span class="label" style="margin-top:12px">Завершённые процессы</span>
+            <span id="doneProcCount" class="proc-count">0</span>
+          </div>
+          <div class="hint" style="margin-top:4px">Нажмите на процесс — он развернётся вниз: сцены, NDVI/NDWI, профили кластеров и культуры.</div>
+          <div id="workersDone" class="workers"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row space">
+          <span class="label" id="legendTitle">Легенда: кластеры (профили)</span>
+          <span class="muted" id="legendYear"></span>
+        </div>
+        <div id="legend" class="legend"></div>
+        <div id="profileTableWrap" class="table-wrap">
+          <table id="profileTable" class="profile-table"></table>
+        </div>
+        <div class="hint" id="legendHint">Профили появятся после обработки первого района.</div>
+      </section>
+
+      <section class="card district-card">
+        <div class="label">Район / поле на карте</div>
+        <div id="districtInfo" class="empty">Нажмите на район или включите слой полей и нажмите на контур.</div>
+      </section>
+    </aside>
+
+    <section class="map-wrap">
+      <div id="map"></div>
+      <div class="map-overlay-controls">
+        <label class="toggle"><input type="checkbox" id="fieldsToggle"> Поля (клик)</label>
+        <label class="toggle"><input type="checkbox" id="labelsToggle" checked> Подписи</label>
+        <label class="toggle"><input type="checkbox" id="osmToggle"> OSM-подложка</label>
+      </div>
+      <div class="map-legend" id="mapLegend"></div>
+      <div id="mapLoading" class="map-loading">Загрузка состояния…</div>
+      <div class="map-hint" id="mapHint">Точка на карте — район, цвет — кластер KMeans</div>
+    </section>
+  </main>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
